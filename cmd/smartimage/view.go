@@ -127,7 +127,7 @@ func (a *app) pageSubtitle() string {
 		return "按宽度、高度或百分比统一缩放"
 	case pageCrop:
 		if a.crop == cropPixels {
-			return "按像素裁掉四边"
+			return "按像素取一块精确区域"
 		}
 		return "拖动裁剪框，按比例裁切或缩放到指定尺寸"
 	case pageEdge:
@@ -407,26 +407,86 @@ func (a *app) cropToolbar(c *ui.Context) {
 	t := c.Theme()
 	panel(c, func() {
 		if a.crop == cropPixels {
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				a.cropPreviewField(c, 150)
-				for _, field := range []struct {
-					label string
-					value *float64
-				}{
-					{"上", &a.cropTop},
-					{"下", &a.cropBottom},
-					{"左", &a.cropLeft},
-					{"右", &a.cropRight},
-				} {
+			st := a.cropPreview
+			if st == nil || st.imgW < 2 || st.imgH < 2 {
+				ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+					a.cropPreviewField(c, 150)
+					toolbarNote(c, "添加图片后可输入裁剪区域")
+				})
+			} else {
+				// Position and size, not margins: the user asks for "a 512
+				// square here", not for four subtractions. The right and
+				// bottom insets are derived and stay internal.
+				ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
+					a.cropPreviewField(c, 150)
 					fieldGroup(c, func() {
-						fieldLabel(c, field.label)
-						if numberField(c, field.value, 0, resize.MaxDim, 1, 88, field.label+"边裁剪像素") {
+						fieldLabel(c, "左")
+						left := a.cropLeft
+						if numberField(c, &left, 0, float64(st.imgW-1), 1, 88, "裁剪区左边位置") {
+							a.setPixelCropLeft(left, st.imgW)
+							a.resetOp(output.Crop)
+						}
+						fieldLabel(c, "上")
+						top := a.cropTop
+						if numberField(c, &top, 0, float64(st.imgH-1), 1, 88, "裁剪区上边位置") {
+							a.setPixelCropTop(top, st.imgH)
 							a.resetOp(output.Crop)
 						}
 					})
+					fieldGroup(c, func() {
+						fieldLabel(c, "宽")
+						maxW, maxH := float64(st.imgW)-a.cropLeft, float64(st.imgH)-a.cropTop
+						if a.cropSquare {
+							maxW, maxH = min(maxW, maxH), min(maxW, maxH)
+						}
+						width := float64(st.imgW) - a.cropLeft - a.cropRight
+						if numberField(c, &width, 1, maxW, 1, 88, "裁剪区宽度") {
+							a.setPixelCropWidth(width, st.imgW)
+							if a.cropSquare {
+								a.setPixelCropHeight(width, st.imgH)
+							}
+							a.resetOp(output.Crop)
+						}
+						fieldLabel(c, "高")
+						height := float64(st.imgH) - a.cropTop - a.cropBottom
+						if numberField(c, &height, 1, maxH, 1, 88, "裁剪区高度") {
+							a.setPixelCropHeight(height, st.imgH)
+							if a.cropSquare {
+								a.setPixelCropWidth(height, st.imgW)
+							}
+							a.resetOp(output.Crop)
+						}
+						square := a.cropSquare
+						unitText(c, "px")
+						components.Switch(c, &a.cropSquare, "方形", components.SwitchOptions{Compact: true}).
+							Disabled(a.busy)
+						if a.cropSquare != square {
+							if a.cropSquare {
+								a.setPixelCropSquare(st.imgW, st.imgH)
+							}
+							a.resetOp(output.Crop)
+						}
+					})
+					fieldGroup(c, func() {
+						if components.Button(c, "居中", components.ButtonGhost).Disabled(a.busy).Clicked() {
+							a.centerPixelCrop(st.imgW, st.imgH, 0.5, 0.5)
+							a.resetOp(output.Crop)
+						}
+						subject := components.Button(c, "主体居中", components.ButtonGhost).
+							Disabled(a.busy || !st.hasSubject)
+						if subject.Clicked() {
+							fx, fy := st.subjectCenter()
+							a.centerPixelCrop(st.imgW, st.imgH, fx, fy)
+							a.resetOp(output.Crop)
+						}
+					})
+				})
+				if warn := a.pixelCropWarning(); warn != "" {
+					components.Text(c, warn).FontSize(11.5).TextColor(t.Warning).SingleLine()
+				} else {
+					toolbarNote(c, fmt.Sprintf("原图 %d×%d · 先填宽高，再拖动画框定位", st.imgW, st.imgH))
 				}
-				toolbarNote(c, "拖动画框或直接填数字，单位 px")
-			})
+			}
 		} else {
 			ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 				a.cropPreviewField(c, 150)
@@ -1020,7 +1080,7 @@ func (a *app) actionBar(c *ui.Context, op output.Op) {
 				// would land, not tucked into the toolbar.
 				switch {
 				case op == output.Crop && a.cropEmpty():
-					summary, warn = "至少一个方向大于 0。", true
+					summary, warn = "裁剪区等于原图，请缩小宽高或移动位置。", true
 				case op == output.CropAspect && a.cropAspectError() != nil:
 					summary, warn = a.cropAspectError().Error(), true
 				case op == output.Pad && a.padError() != nil:
@@ -1093,7 +1153,7 @@ func (a *app) operationHint(op output.Op) string {
 	case output.Trim:
 		return "裁到内容边界，四周留白一并去掉。"
 	case output.Crop:
-		return "从原图四边向内裁剪，数值按像素计。"
+		return "按像素取一块区域，填尺寸或拖动画框。"
 	case output.CropAspect:
 		if a.cropResize {
 			return "按比例裁切后缩放到指定长边，适合头像。"

@@ -166,6 +166,7 @@ type app struct {
 	cropBottom    float64
 	cropLeft      float64
 	cropRight     float64
+	cropSquare    bool // keep the typed width and height equal
 	cropPreset    string
 	cropAspectW   float64
 	cropAspectH   float64
@@ -494,6 +495,12 @@ func (a *app) setPage(p page) {
 }
 
 func (a *app) setCropMode(m cropMode) {
+	if m == a.crop {
+		return
+	}
+	a.syncCropFrame(a.crop)
+	// The lock describes the typed box; the frame just came from elsewhere.
+	a.cropSquare = false
 	a.crop = m
 	if a.win != nil {
 		a.win.Invalidate()
