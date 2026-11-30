@@ -331,10 +331,7 @@ func (a *app) splitCanvas(c *ui.Context) {
 	case st.mode == splitPan:
 		cursor = ui.CursorGrab
 	}
-	canvas := ui.RGB(0x17, 0x16, 0x14)
-	if !t.Dark {
-		canvas = ui.RGB(0xDE, 0xDA, 0xD3)
-	}
+	canvas := canvasMatte(t)
 	e := ui.Box(c).Fill().MinHeight(0).Clip().Radius(t.Radius).
 		Background(canvas).Border(1, t.Border.Alpha(0.6)).Cursor(cursor)
 	if st.bitmap == nil {
@@ -376,8 +373,12 @@ func (a *app) paintSplit(p *ui.Painter, r ui.Rect, st *splitState, t *ui.Theme) 
 	}
 	x0 := r.X + panX
 	y0 := r.Y + panY
-	p.Image(st.bitmap, ui.Rect{X: x0, Y: y0, W: st.view.displayW, H: st.view.displayH}, ui.FillBox)
-	p.Stroke(ui.Rect{X: x0, Y: y0, W: st.view.displayW, H: st.view.displayH}, t.Text.Alpha(0.25), 0, 1)
+	imgRect := ui.Rect{X: x0, Y: y0, W: st.view.displayW, H: st.view.displayH}
+	p.Clip(imgRect, 2, func() {
+		paintCheckerboard(p, imgRect, t)
+		p.Image(st.bitmap, imgRect, ui.FillBox)
+	})
+	p.Stroke(imgRect, t.Text.Alpha(0.25), 0, 1)
 
 	scale := st.view.imageToScreen(st.imgW)
 	verticalColor := ui.RGBA(0, 229, 255, 0.95)

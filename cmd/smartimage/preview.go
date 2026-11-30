@@ -7,6 +7,7 @@ import (
 	"github.com/disintegration/imaging"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"github.com/oneo-me/onevra/source/icons/lucide"
 
 	"github.com/Shirolin/SmartImage-Toolkit/internal/imageio"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/output"
@@ -17,7 +18,8 @@ import (
 const maxPreviewEdge = 1400
 
 // previewMinWindow is the window width from which a list page has room for
-// the preview pane beside its queue. Below it the rows keep the full width.
+// the preview pane beside its queue. Below it the rows keep the full width;
+// the minimum window stays under this line, the default one above it.
 const previewMinWindow = 1040
 
 // pagePreview is the picture shown beside the queue: the source, or the op's
@@ -91,6 +93,9 @@ func (a *app) syncPagePreview(op output.Op) {
 		st = &pagePreview{}
 		a.preview = st
 	}
+	if st.item != item {
+		a.revealQueueRow(item, false)
+	}
 	st.item = item
 	path, isResult := item.path, false
 	if !a.previewSource {
@@ -144,7 +149,7 @@ func (a *app) previewPane(c *ui.Context, op output.Op) {
 	st := a.preview
 	result := st != nil && st.item.result(op).status == statusSuccess && st.item.result(op).output != ""
 
-	ui.Column(c).Width(272).Shrink(0).MinHeight(180).Background(t.Surface).
+	ui.Column(c).Width(300).Shrink(0).MinHeight(180).Background(t.Surface).
 		Border(1, t.Border).Radius(t.Radius * 1.5).Clip().Children(func() {
 		ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(3)).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
 			components.Text(c, "预览").FontSize(12.5).FontWeight(600)
@@ -163,49 +168,94 @@ func (a *app) previewPane(c *ui.Context, op output.Op) {
 		})
 		ui.Divider(c)
 		if st == nil || st.item == nil {
-			components.Text(c, "选一张图片查看预览").FontSize(11.5).TextColor(t.TextMuted).
-				Padding(t.Space(2), t.Space(3))
+			a.previewPlaceholder(c, lucide.Image(), "选一张图片查看预览", "")
 			return
 		}
-		components.Text(c, st.item.name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().
-			Padding(0, t.Space(3)).MaxWidth(272 - t.Space(3)*2)
+		components.Text(c, st.item.name).FontSize(12).FontWeight(500).SingleLine().
+			Padding(t.Space(1.5), t.Space(3), t.Space(1), t.Space(3)).MaxWidth(300 - t.Space(3)*2)
 		a.previewCanvas(c, st, op)
 	})
 }
 
+// previewPlaceholder centers an icon and a short message in the unused pane.
+func (a *app) previewPlaceholder(c *ui.Context, icon *ui.SVG, title, hint string) {
+	t := c.Theme()
+	ui.Column(c).Fill().Center().Gap(t.Space(1)).Padding(t.Space(3)).Children(func() {
+		components.Icon(c, icon).Size(22, 22).TextColor(t.TextMuted.Alpha(0.8)).Shrink(0)
+		components.Text(c, title).FontSize(11.5).TextColor(t.TextMuted)
+		if hint != "" {
+			components.Text(c, hint).FontSize(10.5).TextColor(t.TextMuted.Alpha(0.75)).
+				TextAlign(ui.Center).MaxWidth(220)
+		}
+	})
+}
+
+// previewCanvas paints the picture on a checkerboard, so a transparent
+// result reads as transparent instead of matching the pane's surface.
 func (a *app) previewCanvas(c *ui.Context, st *pagePreview, op output.Op) {
 	t := c.Theme()
-	canvas := ui.RGB(0x17, 0x16, 0x14)
-	if !t.Dark {
-		canvas = ui.RGB(0xDE, 0xDA, 0xD3)
-	}
-	e := ui.Box(c).FillWidth().Grow(1).MinHeight(120).Clip().Background(canvas)
+	e := ui.Box(c).FillWidth().Grow(1).MinHeight(120).Clip().Background(canvasMatte(t))
 	switch {
 	case st.err != "":
 		e.Children(func() {
-			components.Text(c, "预览载入失败").FontSize(11.5).TextColor(t.TextMuted).Padding(t.Space(3))
+			a.previewPlaceholder(c, lucide.ImageOff(), "预览载入失败", "文件可能已被移动或删除")
 		})
 	case st.bitmap == nil:
 		e.Children(func() {
-			components.Text(c, "正在载入…").FontSize(11.5).TextColor(t.TextMuted).Padding(t.Space(3))
+			a.previewPlaceholder(c, lucide.Image(), "正在载入…", "")
 		})
 	default:
 		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			const pad = 10
+			const pad = 12
 			bw, bh := st.bitmap.Size()
 			scale := min((r.W-pad*2)/float32(bw), (r.H-pad*2)/float32(bh))
 			if scale <= 0 {
 				return
 			}
 			w, h := float32(bw)*scale, float32(bh)*scale
-			p.Image(st.bitmap, ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, ui.FillBox)
+			img := ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}
+			p.Clip(img, 3, func() {
+				paintCheckerboard(p, img, t)
+				p.Image(st.bitmap, img, ui.FillBox)
+			})
+			p.Stroke(img, t.Text.Alpha(0.22), 3, 1)
 		})
 	}
 	ui.Divider(c)
 	if label := previewCaption(st, op); label != "" {
-		components.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine().
+		components.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).SingleLine().
 			Padding(t.Space(1.5), t.Space(3))
 	}
+}
+
+// paintCheckerboard fills r with the two-tone matte editors use behind a
+// picture, so transparent pixels stay visible in both themes.
+func paintCheckerboard(p *ui.Painter, r ui.Rect, t *ui.Theme) {
+	base, alt := ui.RGB(0xF2, 0xEF, 0xE9), ui.RGB(0xE7, 0xE2, 0xDA)
+	if t.Dark {
+		base, alt = ui.RGB(0x25, 0x23, 0x20), ui.RGB(0x1F, 0x1D, 0x1A)
+	}
+	p.Fill(r, base, 0)
+	const cell = 10
+	for y := r.Y; y < r.Y+r.H; y += cell {
+		for x := r.X; x < r.X+r.W; x += cell {
+			col := int((x - r.X) / cell)
+			row := int((y - r.Y) / cell)
+			if (row+col)%2 == 0 {
+				continue
+			}
+			p.Fill(ui.Rect{X: x, Y: y, W: min(cell, r.X+r.W-x), H: min(cell, r.Y+r.H-y)}, alt, 0)
+		}
+	}
+}
+
+// canvasMatte is the neutral backdrop shared by the preview and the editors;
+// a picture edge must read against it in both themes.
+func canvasMatte(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return ui.RGB(0x17, 0x16, 0x14)
+	}
+	return ui.RGB(0xDE, 0xDA, 0xD3)
 }
 
 // previewCaption is what the pane shows: the picture's size and bytes, and

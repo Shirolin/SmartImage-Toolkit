@@ -904,6 +904,21 @@ func TestRenderPreview(t *testing.T) {
 	if size := os.Getenv("SMARTIMAGE_PREVIEW_SIZE"); size != "" {
 		fmt.Sscanf(size, "%dx%d", &width, &height)
 	}
+	// The harness rows point at files that do not exist; seed the pane with
+	// the real sample so a wide rendering shows the picture, not a load error.
+	if width >= previewMinWindow && len(a.files) > 0 &&
+		a.page != pageCrop && a.page != pageSplit && a.page != pageSettings {
+		if img, err := imageio.DecodeFile("../../.tmp/live/photo.png"); err == nil {
+			f := a.files[0]
+			path, isResult := f.path, false
+			if r := f.result(a.currentOp()); r.status == statusSuccess && r.output != "" {
+				path, isResult = r.output, true
+			}
+			a.preview = &pagePreview{item: f, path: path, bitmap: ui.NewBitmap(img), isResult: isResult}
+			a.previewSel.Clear()
+			a.previewSel.Add(f.path)
+		}
+	}
 	tt := renderSize(t, a, width, height)
 	// The list measures its rows after the first layout pass; render the
 	// settled frame so variable-height rows appear as users see them.
