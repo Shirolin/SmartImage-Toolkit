@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +17,7 @@ import (
 	"github.com/Shirolin/SmartImage-Toolkit/internal/imageio"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/ops"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/ops/center"
+	"github.com/Shirolin/SmartImage-Toolkit/internal/ops/crop"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/ops/padaspect"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/ops/resize"
 	"github.com/Shirolin/SmartImage-Toolkit/internal/ops/trim"
@@ -278,7 +282,9 @@ func TestSidebarNavigatesBetweenPages(t *testing.T) {
 func TestCropPagePreviewsEachMode(t *testing.T) {
 	a := newTestApp(t)
 	a.page = pageCrop
-	a.files = []*fileItem{{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 1920, height: 1080}}
+	f := &fileItem{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 1920, height: 1080}
+	a.files = []*fileItem{f}
+	a.cropPreview = &cropPreview{item: f, imgW: 1920, imgH: 1080, dispW: 1920, dispH: 1080}
 
 	// The ratio tab is what the avatar use case needs: the largest 1:1 crop
 	// of a 16:9 photo, scaled so its long edge is 512.
@@ -299,7 +305,7 @@ func TestCropPagePreviewsEachMode(t *testing.T) {
 
 	a.crop = cropPixels
 	tt.Frame()
-	for _, want := range []string{"预览", "上", "下", "左", "右", "至少一个方向大于 0"} {
+	for _, want := range []string{"预览", "左", "上", "宽", "高", "裁剪区等于原图"} {
 		if !tt.HasText(want) {
 			t.Fatalf("pixel crop is missing %q; texts = %v", want, tt.Texts())
 		}
@@ -536,10 +542,12 @@ func TestPixelCropRequiresAnEdge(t *testing.T) {
 	a := newTestApp(t)
 	a.page = pageCrop
 	a.crop = cropPixels
-	a.files = []*fileItem{{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 100, height: 80}}
+	f := &fileItem{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 100, height: 80}
+	a.files = []*fileItem{f}
+	a.cropPreview = &cropPreview{item: f, imgW: 100, imgH: 80, dispW: 100, dispH: 80}
 
 	tt := render(t, a)
-	if !tt.HasText("至少一个方向大于 0") {
+	if !tt.HasText("裁剪区等于原图") {
 		t.Fatalf("crop page is missing the empty-edge hint; texts = %v", tt.Texts())
 	}
 
@@ -550,6 +558,61 @@ func TestPixelCropRequiresAnEdge(t *testing.T) {
 	}
 	if !tt.HasText("100×80 → 90×80") {
 		t.Fatalf("crop preview is missing; texts = %v", tt.Texts())
+	}
+}
+
+// The pixel tab takes a size and a position, so a 512 square is one number
+// away instead of four subtractions.
+func TestPixelCropFieldsTakeASize(t *testing.T) {
+	a := newTestApp(t)
+	a.page = pageCrop
+	a.crop = cropPixels
+	f := &fileItem{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 400, height: 300}
+	a.files = []*fileItem{f}
+	a.cropPreview = &cropPreview{item: f, imgW: 400, imgH: 300, dispW: 400, dispH: 300}
+
+	tt := render(t, a)
+	if err := tt.Click("裁剪区宽度"); err != nil {
+		t.Fatalf("click width: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("200")
+	tt.Frame()
+	if a.cropRight != 200 || a.cropLeft != 0 {
+		t.Fatalf("insets after width = left %v right %v, want 0/200", a.cropLeft, a.cropRight)
+	}
+	if err := tt.Click("裁剪区高度"); err != nil {
+		t.Fatalf("click height: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("150")
+	tt.Frame()
+	if a.cropBottom != 150 || a.cropTop != 0 {
+		t.Fatalf("insets after height = top %v bottom %v, want 0/150", a.cropTop, a.cropBottom)
+	}
+	if !tt.HasText("400×300 → 200×150") {
+		t.Fatalf("crop preview did not follow the size; texts = %v", tt.Texts())
+	}
+
+	// Moving keeps the size and stops at the border, so a typed size is never
+	// silently squeezed.
+	a.setPixelCropLeft(100, 400)
+	if a.cropLeft != 100 || a.cropRight != 100 {
+		t.Fatalf("insets after moving = left %v right %v, want 100/100", a.cropLeft, a.cropRight)
+	}
+	a.setPixelCropLeft(390, 400)
+	if a.cropLeft != 200 || a.cropRight != 0 {
+		t.Fatalf("insets after moving to the edge = left %v right %v, want 200/0", a.cropLeft, a.cropRight)
+	}
+	// Position first still works when the box starts at full size.
+	a.cropLeft, a.cropRight, a.cropTop, a.cropBottom = 0, 0, 0, 0
+	a.setPixelCropLeft(100, 400)
+	a.setPixelCropTop(50, 300)
+	a.setPixelCropWidth(200, 400)
+	a.setPixelCropHeight(150, 300)
+	if a.cropLeft != 100 || a.cropTop != 50 || a.cropRight != 100 || a.cropBottom != 100 {
+		t.Fatalf("insets after position then size = %v/%v/%v/%v, want 100/50/100/100",
+			a.cropLeft, a.cropTop, a.cropRight, a.cropBottom)
 	}
 }
 
@@ -930,5 +993,195 @@ func TestRenderPreview(t *testing.T) {
 	defer f.Close()
 	if err := png.Encode(f, tt.Image()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A typed size has to reach the file: the pixel tab's position+size fields
+// become four insets, the operator crops with them, and the output equals the
+// source region pixel for pixel.
+func TestPixelCropFieldsReachTheOutput(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "grid.png")
+	img := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			img.SetRGBA(x, y, color.RGBA{uint8(x), uint8(y), uint8(x ^ y), 255})
+		}
+	}
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	a := newTestApp(t)
+	a.page = pageCrop
+	a.crop = cropPixels
+	a.cropPreview = &cropPreview{imgW: 800, imgH: 600}
+	a.setPixelCropLeft(100, 800)
+	a.setPixelCropTop(50, 600)
+	a.setPixelCropWidth(512, 800)
+	a.setPixelCropHeight(512, 600)
+	if a.cropLeft != 100 || a.cropTop != 50 || a.cropRight != 188 || a.cropBottom != 38 {
+		t.Fatalf("insets = %v/%v/%v/%v, want 100/50/188/38",
+			a.cropLeft, a.cropTop, a.cropRight, a.cropBottom)
+	}
+
+	r := crop.Run(context.Background(), src, a.cropConfig())
+	if r.Status != ops.StatusSuccess {
+		t.Fatalf("crop failed: %s %s", r.Status, r.Reason)
+	}
+	out, err := os.Open(r.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	got, err := png.Decode(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.Bounds(); b.Dx() != 512 || b.Dy() != 512 {
+		t.Fatalf("output = %dx%d, want 512x512", b.Dx(), b.Dy())
+	}
+	for y := 0; y < 512; y++ {
+		for x := 0; x < 512; x++ {
+			want := img.RGBAAt(100+x, 50+y)
+			if g := got.At(x, y); g != want {
+				t.Fatalf("pixel %d,%d = %v, want source %d,%d = %v", x, y, g, 100+x, 50+y, want)
+			}
+		}
+	}
+}
+
+// Switching tabs keeps the framing: the same rect is expressed in the other
+// vocabulary instead of starting from the full picture.
+func TestCropTabsShareTheFrame(t *testing.T) {
+	a := newTestApp(t)
+	a.page = pageCrop
+	f := &fileItem{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 400, height: 300}
+	a.files = []*fileItem{f}
+	a.cropPreview = &cropPreview{item: f, imgW: 400, imgH: 300, dispW: 400, dispH: 300}
+	a.crop = cropRatio
+	a.cropPreset = "1:1"
+	a.cropScale = 0.5
+	a.cropFX, a.cropFY = 0.5, 0.5
+
+	a.setCropMode(cropPixels)
+	if a.cropLeft != 125 || a.cropTop != 75 || a.cropRight != 125 || a.cropBottom != 75 {
+		t.Fatalf("pixels after sync = %v/%v/%v/%v, want 125/75/125/75",
+			a.cropLeft, a.cropTop, a.cropRight, a.cropBottom)
+	}
+	a.setCropMode(cropRatio)
+	if a.cropPreset != "1:1" || a.cropAspectW != 1 || a.cropAspectH != 1 {
+		t.Fatalf("ratio after sync = %v %v:%v, want 1:1", a.cropPreset, a.cropAspectW, a.cropAspectH)
+	}
+	if math.Abs(a.cropScale-0.5) > 1e-9 || math.Abs(a.cropFX-0.5) > 1e-9 || math.Abs(a.cropFY-0.5) > 1e-9 {
+		t.Fatalf("ratio frame after sync = scale %v centre %v,%v, want 0.5 0.5,0.5", a.cropScale, a.cropFX, a.cropFY)
+	}
+
+	// An arbitrary rect becomes a custom ratio with the same box.
+	a.crop = cropPixels
+	a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = 100, 100, 100, 100
+	a.setCropMode(cropRatio)
+	if a.cropPreset != cropCustom || a.cropAspectW != 2 || a.cropAspectH != 1 {
+		t.Fatalf("custom ratio = %v %v:%v, want custom 2:1", a.cropPreset, a.cropAspectW, a.cropAspectH)
+	}
+	if math.Abs(a.cropScale-0.5) > 1e-9 || math.Abs(a.cropFX-0.5) > 1e-9 || math.Abs(a.cropFY-0.5) > 1e-9 {
+		t.Fatalf("custom frame = scale %v centre %v,%v, want 0.5 0.5,0.5", a.cropScale, a.cropFX, a.cropFY)
+	}
+}
+
+// Centering and the square lock are one click each; the square keeps the
+// corner and mirrors every typed side.
+func TestPixelCropCenterAndSquare(t *testing.T) {
+	a := newTestApp(t)
+	a.page = pageCrop
+	a.crop = cropPixels
+	f := &fileItem{path: `D:\pics\photo.png`, name: "photo.png", size: 1000, width: 400, height: 300}
+	a.files = []*fileItem{f}
+	a.cropPreview = &cropPreview{item: f, imgW: 400, imgH: 300, dispW: 400, dispH: 300}
+	a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = 0, 0, 200, 100
+
+	tt := render(t, a)
+	if err := tt.Click("居中"); err != nil {
+		t.Fatalf("click centre: %v", err)
+	}
+	tt.Frame()
+	if a.cropLeft != 100 || a.cropTop != 50 || a.cropRight != 100 || a.cropBottom != 50 {
+		t.Fatalf("insets after centring = %v/%v/%v/%v, want 100/50/100/50",
+			a.cropLeft, a.cropTop, a.cropRight, a.cropBottom)
+	}
+
+	// Subject centring uses the detected box, not the picture's middle.
+	a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = 0, 0, 300, 200
+	a.cropPreview.probe = image.NewRGBA(image.Rect(0, 0, 40, 30))
+	a.cropPreview.subject = image.Rect(20, 0, 40, 20)
+	a.cropPreview.hasSubject = true
+	fx, fy := a.cropPreview.subjectCenter()
+	a.centerPixelCrop(400, 300, fx, fy)
+	if a.cropLeft != 250 || a.cropTop != 50 || a.cropRight != 50 || a.cropBottom != 150 {
+		t.Fatalf("insets after subject centring = %v/%v/%v/%v, want 250/50/50/150",
+			a.cropLeft, a.cropTop, a.cropRight, a.cropBottom)
+	}
+
+	// The square lock mirrors a typed width into the height.
+	a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = 0, 0, 200, 200
+	a.cropSquare = false
+	tt.Frame()
+	if err := tt.Click("方形"); err != nil {
+		t.Fatalf("click square: %v", err)
+	}
+	tt.Frame()
+	if !a.cropSquare {
+		t.Fatalf("the square switch did not toggle; texts = %v", tt.Texts())
+	}
+	if a.cropRight != 300 || a.cropBottom != 200 {
+		t.Fatalf("square insets = right %v bottom %v, want 300/200", a.cropRight, a.cropBottom)
+	}
+	if err := tt.Click("裁剪区宽度"); err != nil {
+		t.Fatalf("click width: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("150")
+	tt.Frame()
+	if a.cropRight != 250 || a.cropBottom != 150 {
+		t.Fatalf("square after width 150 = right %v bottom %v, want 250/150", a.cropRight, a.cropBottom)
+	}
+}
+
+func TestPixelCropWarnsAboutMixedBatches(t *testing.T) {
+	a := newTestApp(t)
+	a.page = pageCrop
+	a.crop = cropPixels
+	a.files = []*fileItem{
+		{path: `D:\pics\wide.png`, name: "wide.png", width: 800, height: 600},
+		{path: `D:\pics\small.png`, name: "small.png", width: 400, height: 300},
+	}
+	a.cropLeft, a.cropTop = 600, 0
+	if got := a.pixelCropWarning(); got != "1 张图片小于裁剪区域，处理会失败。" {
+		t.Fatalf("warning = %q", got)
+	}
+
+	a.cropLeft, a.cropRight = 0, 188
+	if got := a.pixelCropWarning(); got != "尺寸不同的图片会得到不同大小的输出。" {
+		t.Fatalf("warning = %q", got)
+	}
+
+	a.files = a.files[:1]
+	if got := a.pixelCropWarning(); got != "" {
+		t.Fatalf("single file warning = %q, want none", got)
+	}
+}
+
+func TestPixelCropLabelShowsTheCorner(t *testing.T) {
+	a := newTestApp(t)
+	a.crop = cropPixels
+	a.cropPreview = &cropPreview{imgW: 800, imgH: 600}
+	a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = 100, 50, 188, 38
+	if got, ok := a.cropSizeLabel(); !ok || got != "512×512 @100,50" {
+		t.Fatalf("label = %q, %v", got, ok)
 	}
 }

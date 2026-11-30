@@ -559,7 +559,9 @@ func (a *app) cropSizeLabel() (string, bool) {
 	}
 	label := fmt.Sprintf("%d×%d", src.Dx(), src.Dy())
 	if a.crop == cropPixels {
-		return label, true
+		// The frame's corner is the number the position fields take, so show
+		// it while dragging instead of making the user look back at the bar.
+		return fmt.Sprintf("%d×%d @%d,%d", src.Dx(), src.Dy(), src.Min.X, src.Min.Y), true
 	}
 	w, h, err := cropaspect.OutputSize(st.imgW, st.imgH, a.cropAspectConfig())
 	if err == nil && (w != src.Dx() || h != src.Dy()) {
@@ -901,6 +903,11 @@ func (a *app) setFrameRect(r image.Rectangle) bool {
 		if left == a.cropLeft && top == a.cropTop && right == a.cropRight && bottom == a.cropBottom {
 			return false
 		}
+		if r.Dx() != st.imgW-int(a.cropLeft)-int(a.cropRight) ||
+			r.Dy() != st.imgH-int(a.cropTop)-int(a.cropBottom) {
+			// A free resize is the user leaving the square lock behind.
+			a.cropSquare = false
+		}
 		a.cropLeft, a.cropTop, a.cropRight, a.cropBottom = left, top, right, bottom
 		a.resetOp(output.Crop)
 		return true
@@ -921,6 +928,159 @@ func (a *app) setFrameRect(r image.Rectangle) bool {
 	a.cropAnchor = anchorCustom
 	a.resetOp(output.CropAspect)
 	return true
+}
+
+// The pixel tab's fields speak position and size, while the operator and the
+// drag gestures speak four insets. These setters translate a typed number
+// back into insets. A move keeps the size and stops at the border; only a
+// frame that still covers the whole picture gives way, so setting the
+// position first is not silently undone. Resizing keeps the top-left corner.
+
+func (a *app) setPixelCropLeft(x float64, imgW int) {
+	x = clampFloat64(x, 0, float64(imgW-1))
+	width := clampFloat64(float64(imgW)-a.cropLeft-a.cropRight, 1, float64(imgW))
+	if width >= float64(imgW) {
+		width = float64(imgW) - x
+	} else {
+		x = min(x, float64(imgW)-width)
+	}
+	a.cropLeft = x
+	a.cropRight = float64(imgW) - x - width
+}
+
+func (a *app) setPixelCropTop(y float64, imgH int) {
+	y = clampFloat64(y, 0, float64(imgH-1))
+	height := clampFloat64(float64(imgH)-a.cropTop-a.cropBottom, 1, float64(imgH))
+	if height >= float64(imgH) {
+		height = float64(imgH) - y
+	} else {
+		y = min(y, float64(imgH)-height)
+	}
+	a.cropTop = y
+	a.cropBottom = float64(imgH) - y - height
+}
+
+func (a *app) setPixelCropWidth(w float64, imgW int) {
+	w = clampFloat64(w, 1, float64(imgW)-a.cropLeft)
+	a.cropRight = float64(imgW) - a.cropLeft - w
+}
+
+func (a *app) setPixelCropHeight(h float64, imgH int) {
+	h = clampFloat64(h, 1, float64(imgH)-a.cropTop)
+	a.cropBottom = float64(imgH) - a.cropTop - h
+}
+
+// setPixelCropSquare makes the frame square and keeps the top-left corner.
+// It returns the side length.
+func (a *app) setPixelCropSquare(imgW, imgH int) float64 {
+	side := min(float64(imgW)-a.cropLeft-a.cropRight, float64(imgH)-a.cropTop-a.cropBottom)
+	side = clampFloat64(side, 1, min(float64(imgW)-a.cropLeft, float64(imgH)-a.cropTop))
+	a.cropRight = float64(imgW) - a.cropLeft - side
+	a.cropBottom = float64(imgH) - a.cropTop - side
+	return side
+}
+
+// centerPixelCrop moves the frame onto a point given as fractions of the
+// source, keeping its size.
+func (a *app) centerPixelCrop(imgW, imgH int, fx, fy float64) {
+	width := clampFloat64(float64(imgW)-a.cropLeft-a.cropRight, 1, float64(imgW))
+	height := clampFloat64(float64(imgH)-a.cropTop-a.cropBottom, 1, float64(imgH))
+	left := clampFloat64(math.Round(fx*float64(imgW)-width/2), 0, float64(imgW)-width)
+	top := clampFloat64(math.Round(fy*float64(imgH)-height/2), 0, float64(imgH)-height)
+	a.cropLeft, a.cropRight = left, float64(imgW)-left-width
+	a.cropTop, a.cropBottom = top, float64(imgH)-top-height
+}
+
+// syncCropFrame carries the visible frame across a tab switch, so changing
+// from ratio to pixels (or back) keeps the framing instead of starting over.
+// The caller has not written the new mode yet; frameSrcRect reads the old one.
+func (a *app) syncCropFrame(from cropMode) {
+	st := a.cropPreview
+	if st == nil || st.imgW < 2 || st.imgH < 2 {
+		return
+	}
+	src, ok := a.frameSrcRect(st.imgW, st.imgH)
+	if !ok {
+		return
+	}
+	if from == cropRatio {
+		a.cropLeft = float64(src.Min.X)
+		a.cropTop = float64(src.Min.Y)
+		a.cropRight = float64(st.imgW - src.Max.X)
+		a.cropBottom = float64(st.imgH - src.Max.Y)
+		return
+	}
+	aw, ah := reduceRatio(src.Dx(), src.Dy())
+	if aw < 1 || ah < 1 {
+		return
+	}
+	a.cropPreset = cropPresetForRatio(aw, ah)
+	a.cropAspectW, a.cropAspectH = float64(aw), float64(ah)
+	maxW, _ := cropaspect.RatioSize(st.imgW, st.imgH, aw, ah)
+	if maxW > 0 {
+		a.cropScale = clampFloat64(float64(src.Dx())/float64(maxW), cropMinScale, 1)
+	}
+	a.cropFX = (float64(src.Min.X) + float64(src.Dx())/2) / float64(st.imgW)
+	a.cropFY = (float64(src.Min.Y) + float64(src.Dy())/2) / float64(st.imgH)
+	a.cropAnchor = anchorCustom
+}
+
+func reduceRatio(w, h int) (int, int) {
+	a, b := w, h
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if a < 1 {
+		return 0, 0
+	}
+	return w / a, h / a
+}
+
+func cropPresetForRatio(w, h int) string {
+	for _, p := range []struct {
+		name   string
+		w, h   int
+	}{
+		{"1:1", 1, 1}, {"4:3", 4, 3}, {"3:2", 3, 2}, {"16:9", 16, 9},
+		{"3:4", 3, 4}, {"4:5", 4, 5}, {"9:16", 9, 16},
+	} {
+		if p.w == w && p.h == h {
+			return p.name
+		}
+	}
+	return cropCustom
+}
+
+// pixelCropWarning explains what a fixed-pixel region means for a batch:
+// images smaller than the region cannot be cropped, and mixed source sizes
+// give mixed output sizes.
+func (a *app) pixelCropWarning() string {
+	if a.crop != cropPixels || len(a.files) < 2 {
+		return ""
+	}
+	c := a.cropConfig()
+	tooSmall, sameSize := 0, true
+	var w0, h0 int
+	for i, f := range a.files {
+		if f.width < 1 || f.height < 1 {
+			continue
+		}
+		if i == 0 {
+			w0, h0 = f.width, f.height
+		} else if f.width != w0 || f.height != h0 {
+			sameSize = false
+		}
+		if f.width-c.Left-c.Right < 1 || f.height-c.Top-c.Bottom < 1 {
+			tooSmall++
+		}
+	}
+	if tooSmall > 0 {
+		return fmt.Sprintf("%d 张图片小于裁剪区域，处理会失败。", tooSmall)
+	}
+	if !sameSize {
+		return "尺寸不同的图片会得到不同大小的输出。"
+	}
+	return ""
 }
 
 // clampRectInside slides r back inside bounds without changing its size.
