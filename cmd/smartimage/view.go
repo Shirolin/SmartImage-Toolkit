@@ -386,6 +386,12 @@ func (a *app) cropPage(c *ui.Context) {
 		if len(a.files) > 0 {
 			a.syncCropSelection()
 			a.ensureCropPreview()
+			// Entering the page builds the queue afresh; bring the previewed
+			// file back into view instead of leaving the scroll at the top.
+			if a.revealCrop && a.cropPreview != nil {
+				a.revealCrop = false
+				a.revealQueueRow(a.cropPreview.item, true)
+			}
 		}
 		a.cropToolbar(c)
 		if len(a.files) == 0 {
@@ -812,7 +818,10 @@ func (a *app) queuePanel(c *ui.Context) {
 				components.Text(c, "文件").FontSize(10.5).TextColor(t.TextMuted).Grow(1)
 				components.Text(c, "大小").FontSize(10.5).TextColor(t.TextMuted).Width(170).TextAlign(ui.End)
 				components.Text(c, "状态").FontSize(10.5).TextColor(t.TextMuted).Width(64).TextAlign(ui.Center)
-				ui.Box(c).Width(48).Shrink(0)
+				// Mirror the row's trailing folder and remove slots so the
+				// headers sit exactly above their columns.
+				ui.Box(c).Width(20).Shrink(0)
+				ui.Box(c).Width(20).Shrink(0)
 			})
 			ui.Divider(c)
 			ui.Column(c).Grow(1).MinHeight(0).Clip().Children(func() {
@@ -861,7 +870,7 @@ func (a *app) fileRow(c *ui.Context, i int, op output.Op) {
 
 		a.sizeCell(c, f, r)
 
-		ui.Box(c).Width(64).Shrink(0).Children(func() {
+		ui.Row(c).Width(64).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			components.Badge(c, statusLabel(r.status), components.BadgeOptions{Tone: statusTone(r.status)})
 		})
 

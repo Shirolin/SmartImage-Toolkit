@@ -121,6 +121,7 @@ func (a *app) selectCropItem(item *fileItem) {
 	st.item = item
 	a.previewSel.Clear()
 	a.previewSel.Add(item.path)
+	a.revealQueueRow(item, false)
 	if st.shown == item && st.bitmap != nil {
 		return
 	}
@@ -193,6 +194,26 @@ func (a *app) syncCropSelection() {
 			a.selectCropItem(f)
 			return
 		}
+	}
+}
+
+// revealQueueRow scrolls the queue so the previewed file is visible, even
+// when the choice came from the dropdown rather than a click on its row. A
+// row already on screen is left alone unless force is set; an off-screen one
+// is aligned to the top so a one-row viewport does not show a clipped slice
+// above it.
+func (a *app) revealQueueRow(item *fileItem, force bool) {
+	for i, f := range a.files {
+		if f != item {
+			continue
+		}
+		if !force {
+			if first, last := a.list.Visible(); i >= first && i <= last {
+				return
+			}
+		}
+		a.list.ScrollTo(i, ui.Start)
+		return
 	}
 }
 
@@ -357,10 +378,7 @@ func (a *app) clampCropPan() {
 func (a *app) cropCanvas(c *ui.Context) {
 	t := c.Theme()
 	st := a.cropPreview
-	canvas := ui.RGB(0x17, 0x16, 0x14)
-	if !t.Dark {
-		canvas = ui.RGB(0xDE, 0xDA, 0xD3)
-	}
+	canvas := canvasMatte(t)
 	cursor := ui.CursorDefault
 	switch {
 	case st != nil && st.dragging && st.drag == cropPan:
@@ -410,7 +428,10 @@ func (a *app) paintCrop(p *ui.Painter, r ui.Rect, t *ui.Theme) {
 	st.box = r
 	draw := a.cropImageRect(r)
 	st.draw = draw
-	p.Image(st.bitmap, draw, ui.FillBox)
+	p.Clip(draw, 2, func() {
+		paintCheckerboard(p, draw, t)
+		p.Image(st.bitmap, draw, ui.FillBox)
+	})
 	p.Stroke(draw, t.Text.Alpha(0.25), 0, 1)
 
 	rect, ok := a.cropFrameRect(draw)
@@ -459,7 +480,18 @@ func (a *app) paintCrop(p *ui.Painter, r ui.Rect, t *ui.Theme) {
 	}
 
 	if label, ok := a.cropSizeLabel(); ok {
-		pill := ui.Rect{X: rect.X + 6, Y: rect.Y + 6, W: float32(len([]rune(label)))*6.5 + 12, H: 18}
+		w := float32(len([]rune(label)))*6.5 + 12
+		x, y := rect.X+6, rect.Y+6
+		if w > rect.W-12 {
+			// A frame narrower than its pill would bury both the frame and the
+			// subject label; put the pill on the matte above the picture.
+			x = rect.X
+			y = rect.Y - 22
+			if y < r.Y+4 {
+				y = rect.Y + rect.H + 4
+			}
+		}
+		pill := ui.Rect{X: x, Y: y, W: w, H: 18}
 		p.Fill(pill, ui.RGBA(0, 0, 0, 0.62), 4)
 		p.Text(pill.X+6, pill.Y+3.5, label, 11, ui.RGB(0xF4, 0xF4, 0xF5))
 	}

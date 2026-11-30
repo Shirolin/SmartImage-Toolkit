@@ -184,6 +184,7 @@ type app struct {
 	previewSel    ui.Selection[any]
 	preview       *pagePreview
 	previewSource bool
+	revealCrop    bool // scroll the queue to the crop preview once on entry
 
 	fig figMode
 
@@ -484,6 +485,9 @@ func (a *app) applyQuickFormat(f imageio.Format) {
 
 func (a *app) setPage(p page) {
 	a.page = p
+	if p == pageCrop {
+		a.revealCrop = true
+	}
 	if a.win != nil {
 		a.win.Invalidate()
 	}
