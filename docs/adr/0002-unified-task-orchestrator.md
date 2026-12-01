@@ -1,6 +1,6 @@
 # ADR 0002: 统一批处理调度与任务标签联合契约 (Unified Task Orchestrator & Discriminated Union)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-06
 - **上下文 (Context)**: 架构优化第二轮审查与 Design-It-Twice (收敛 `convert.ts` 的分发总线与松散配置)
 

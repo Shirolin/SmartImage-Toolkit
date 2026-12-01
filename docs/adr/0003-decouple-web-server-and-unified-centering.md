@@ -1,6 +1,6 @@
 # ADR 0003: 解耦 Web 服务端与切图编排，统一居中算子 (Decouple Web Server & Unified Centering)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-07
 - **上下文 (Context)**: 架构优化第五轮审查与 Design-It-Twice (消灭三路居中算法分裂，解耦 Web 服务端基础设施与切图后处理)
 

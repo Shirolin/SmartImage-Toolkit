@@ -1,6 +1,6 @@
 # ADR 0001: 收敛算子 I/O 到深层执行管线 (Deepen Operator Execution Pipeline)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-06
 - **上下文 (Context)**: Candidate 1 架构审查与 Design-It-Twice 双重设计
 

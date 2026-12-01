@@ -1,5 +1,7 @@
 # SmartImage-Toolkit 反模式审计报告
 
+> 历史文档：审计对象是已移除的 Node/TypeScript 实现（`src/`、`ui/`、`bootstrap.js` 等），保留仅作记录。当前代码为 Go 原生实现，见 ADR 0007。
+
 日期：2026-09-05；范围：`src/` 全量、`ui/app.js`、`bootstrap.js`、`package.json`、`tsconfig`、`eslint` 配置、`test/`、`scripts/` 入口。
 基线：`tsc --noEmit` 通过；`eslint .` 通过（规则已放宽，见 P2-7）；`vitest` 28/28 通过；`git status` 干净（`lib/`、`log/`、`ts_error.log` 均被 ignore，未入库）。
 

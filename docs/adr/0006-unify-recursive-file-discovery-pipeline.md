@@ -1,6 +1,6 @@
 # ADR 0006: 统一深度输入扫描与摄取管线 (Unify Recursive File Discovery Pipeline)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-07
 - **上下文 (Context)**: 架构优化第六轮审查与 Design-It-Twice (收敛 convert.ts 遍历胶水逻辑，统一多目标摄取、可访问性核验、目录递归探测与深度截断记账)
 

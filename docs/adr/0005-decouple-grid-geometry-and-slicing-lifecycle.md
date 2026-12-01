@@ -1,6 +1,6 @@
 # ADR 0005: 解耦纯网格几何计算与切片单阶段生命周期 (Decouple Pure Grid Partitioning and Slicing Lifecycle)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-07
 - **上下文 (Context)**: 架构优化第六轮审查与 Design-It-Twice (剥离纯几何网格数学计算，消除 Web 服务端切图居中的二次磁盘回环)
 

@@ -1,6 +1,6 @@
 # ADR 0004: 解耦终端交互驱动器与向导工作流 (Decouple Terminal Prompt Driver from Wizard Workflows)
 
-- **状态 (Status)**: 已接受 (Accepted)
+- **状态 (Status)**: 已被取代 (Superseded by ADR 0007)
 - **日期 (Date)**: 2026-10-07
 - **上下文 (Context)**: 架构优化第六轮审查与 Design-It-Twice (拆解 1195 行 prompts.ts 巨石，消除 process.stdin 全局流猴子补丁)
 
